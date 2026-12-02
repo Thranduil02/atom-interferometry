@@ -46,10 +46,10 @@ def alias_freq(delta):
     """First alias of the oscillator at the mean sampling rate 1/(T_nom + delta/2)."""
     return 1.0 / (T_nom + delta / 2) - f_sig
 
-DELTAS  = [0.0, 0.1, 0.2, 0.3]
-N_STEP  = 1000
+DELTAS  = [0.0, 0.1, 0.25, 0.5]
+N_STEP  = 100
 Ns      = list(range(1_000, int(10000), N_STEP))
-N_SEEDS = 20
+N_SEEDS = 50
 
 OVERSAMPLE = 2                 # coarse grid: grid points per native resolution element 1/T_span
 MIN_COARSE = 300               # floor on coarse-grid points per window
@@ -199,7 +199,7 @@ CURVE_COLORS[0.0] = '#c1272d'
 
 fig, ax = plt.subplots(figsize=(6, 4), dpi=200)
 for d in DELTAS:
-    pm = r'\pm' if d else ''
+    pm = ''   # one-sided jitter: T_c in [T_nom, T_nom + delta]
     mean, lo, hi = ratios[d]
     ax.fill_between(Ns, lo, hi, color=CURVE_COLORS[d], alpha=0.2, lw=0)   # mean +/- 1 std dev over jitter draws
     ax.plot(Ns, mean, '-', color=CURVE_COLORS[d], lw=1.2,

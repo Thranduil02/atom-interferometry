@@ -217,6 +217,8 @@ def random_cadence(delta, n_cycles, seed=SEED):
 # The grid is saved to SCAFFOLD_DATA after it is computed and reused on later runs,
 # as long as its z/alpha axes and member amplitudes are the same as here.
 SCAFFOLD_DATA = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'scaffold data.npz')
+# phase differences of the last run (all cadences), so a re-plot skips the quad
+PHASE_DATA    = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'scaffold cadence phases.npz')
 
 n_zgrid    = 30
 n_alpha    = 12
@@ -439,17 +441,39 @@ if MAIN:
                  alpha_grid=alpha_grid, amplitudes=amplitudes)
         print(f"\nSaved potential grid to {SCAFFOLD_DATA}")
 
-    # ── phases: every cadence, in chunks, in parallel ──────────────────────────
-    for c in cadences:
-        c['phase_raw'] = np.empty(N_CYC)
-    def store_chunk(r):
-        i_c, i0, dp = r
-        cadences[i_c]['phase_raw'][i0:i0 + len(dp)] = dp
-    tasks = [(i_c, i0, c['t_launch'][i0:i0 + PHASE_CHUNK])
-             for i0 in range(0, N_CYC, PHASE_CHUNK) for i_c, c in enumerate(cadences)]
-    with ProcessPoolExecutor(max_workers=N_WORKERS, initializer=_init_worker,
-                             initargs=(V_grid,)) as pool:
-        run_pool(pool, _phase_chunk, tasks, lambda t: W_PHASE * len(t[2]), 'phases', store_chunk)
+    # ── phases: loaded from PHASE_DATA if this exact run was done before ───────
+    # Saved after computing; reused when the launch times, potential grid and
+    # T/T_nom all match. Delete the file to force a recompute.
+    phase_check = dict(V_grid=V_grid, T=np.float64(T), T_nom=np.float64(T_nom),
+                       **{f't_launch_{i}': c['t_launch'] for i, c in enumerate(cadences)})
+    phases_loaded = False
+    if os.path.exists(PHASE_DATA):
+        with np.load(PHASE_DATA) as data:
+            if all(k in data and data[k].shape == np.shape(v) and np.allclose(data[k], v)
+                   for k, v in phase_check.items()):
+                for i, c in enumerate(cadences):
+                    c['phase_raw'] = data[f'phase_raw_{i}']
+                phases_loaded = True
+        if phases_loaded:
+            print(f"\nLoaded phases from {PHASE_DATA}")
+            total_work -= W_PHASE * N_CYC * len(cadences)
+        else:
+            print(f"\n{PHASE_DATA} is for a different run; recomputing phases")
+
+    if not phases_loaded:
+        for c in cadences:
+            c['phase_raw'] = np.empty(N_CYC)
+        def store_chunk(r):
+            i_c, i0, dp = r
+            cadences[i_c]['phase_raw'][i0:i0 + len(dp)] = dp
+        tasks = [(i_c, i0, c['t_launch'][i0:i0 + PHASE_CHUNK])
+                 for i0 in range(0, N_CYC, PHASE_CHUNK) for i_c, c in enumerate(cadences)]
+        with ProcessPoolExecutor(max_workers=N_WORKERS, initializer=_init_worker,
+                                 initargs=(V_grid,)) as pool:
+            run_pool(pool, _phase_chunk, tasks, lambda t: W_PHASE * len(t[2]), 'phases', store_chunk)
+        np.savez(PHASE_DATA, **phase_check,
+                 **{f'phase_raw_{i}': c['phase_raw'] for i, c in enumerate(cadences)})
+        print(f"\nSaved phases to {PHASE_DATA}")
 
     # ── periodograms: GGN, ULDM and noisy stream for every cadence, in parallel ─
     rng = np.random.default_rng(SEED)
@@ -502,16 +526,16 @@ if MAIN:
             y_min, y_max = 0.3 * floor, 3 * top
         else:
             y_min, y_max = 0.0, 1.1 * top
-        fig, axs = plt.subplots(len(cs), 1, figsize=(10, 5 * len(cs)), sharex=True, tight_layout=True)
+        fig, axs = plt.subplots(len(cs), 1, figsize=(10, 5 * len(cs)), sharex=True, layout='constrained')
         for ax, c in zip(axs, cs):
             plot_panel(ax, c, y_min, y_max, log)
-            ax.set_ylabel(r'$\sqrt{S}$ [µrad / $\sqrt{\rm Hz}$]', fontsize=AXIS_LABEL_FONTSIZE)
+        fig.supylabel(r'$\sqrt{S}$ [µrad / $\sqrt{\rm Hz}$]', fontsize=AXIS_LABEL_FONTSIZE)   # one label for all panels
         axs[-1].set_xlabel('$f$ [Hz]', fontsize=AXIS_LABEL_FONTSIZE)
-        axs[0].legend(handles=[
+        fig.legend(handles=[      # one row above the panels, clear of the f_phi label and peaks
             plt.Line2D([], [], color=NOISE['color'], lw=2.5, label=NOISE['label']),
             plt.Line2D([], [], color=COLORS['fundamental'], lw=GGN_LW, label='scaffold (GGN)'),
             plt.Line2D([], [], color=COLORS['uldm'], lw=ULDM_LW, label='ULDM tone'),
-        ], fontsize=8, loc='upper left', frameon=False)
+        ], fontsize=12, loc='outside upper center', ncol=3, frameon=False)
         out = os.path.join(os.path.expanduser('~'), 'Desktop', out_name)
         fig.savefig(out, dpi=200)
         print(f"saved {out}")

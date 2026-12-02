@@ -1,0 +1,208 @@
+"""
+AICE (100 m instrument): gradiometer phase difference induced by a single
+oscillator, and its periodogram against the 1e-5 rad/sqrt(Hz) stretch noise goal.
+
+Source: 1 kg oscillating vertically at 0.11 Hz with 0.5 m amplitude about
+h = 10 m, at horizontal distance D = 10 m. Six months of back-to-back 5 s cycles.
+f0 is above the 0.1 Hz Nyquist frequency, so it and its harmonics appear folded.
+
+Outputs: a two-panel figure (phase difference, periodogram), saved to the
+Desktop, and a table of every periodogram peak above the noise goal. Peaks are
+read from the noise-free periodogram; the noisy one is plotted for reference.
+
+Constants, trajectory helpers, potential, phase integral and periodogram are
+copied from fig2_final.py.
+"""
+
+import os
+import time
+
+import numpy as np
+import matplotlib.pyplot as plt
+
+# ── constants (AICE, from fig2_final.py) ───────────────────────────────────────
+m_atom  = 1.46e-25;  hbar = 1.055e-34
+G       = 6.67e-11;  g    = 9.81
+n       = 1000
+v_kick  = n * hbar * (2 * np.pi / 698e-9) / m_atom
+T       = 2.5         # half-interferometry time [s]
+T_fly   = 2 * T
+u0      = g * T_fly / 2 - v_kick / 2   # lower arm lands exactly at the end of the sequence
+T_cyc   = 5.0         # cycle time [s]
+dt      = 0.01
+delta_r = 70.0        # gradiometer baseline
+
+N_fly   = int(round(T_fly / dt))
+t_local = np.arange(N_fly) * dt
+
+T_total  = 0.5 * 365.25 * 86400     # six months [s]
+N_cycles = int(round(T_total / T_cyc))
+f_N      = 1.0 / (2 * T_cyc)        # Nyquist frequency = 0.1 Hz
+
+# ── source ─────────────────────────────────────────────────────────────────────
+M     = 1.0     # mass [kg]
+f0    = 0.11    # frequency [Hz]
+AMP   = 0.5     # vertical amplitude [m]
+D     = 10.0    # horizontal distance [m]
+h0    = 10.0    # centre height of the oscillation [m]
+
+# ── noise goal ─────────────────────────────────────────────────────────────────
+NOISE_ASD  = 1e-5                 # stretch goal [rad/sqrt(Hz)]
+NOISE_URAD = NOISE_ASD * 1e6      # same, in the plotted units [urad/sqrt(Hz)]
+SEED       = 0
+
+PHASE_WINDOW = 500.0   # length of the phase-difference time series shown [s]
+
+# ── trajectory helpers (verbatim) ──────────────────────────────────────────────
+def atom_path(z0, u, t0, t1, floor):
+    z, v, zs = z0, u, []
+    for _ in np.arange(t0, t1, dt):
+        z += v*dt - 0.5*g*dt**2;  v -= g*dt
+        if z <= floor and v < 0:  z = floor;  v = 0;  break
+        zs.append(z)
+    return np.array(zs), v
+
+def arm_positions(z0, floor, upper=False):
+    k1 = v_kick if upper else 0.0
+    p1, v1 = atom_path(z0, u0 + k1, 0, T, floor)
+    k2 = -v_kick if upper else v_kick
+    p2, _  = atom_path(p1[-1] if len(p1) else float(floor),
+                        v1 + k2, T, T_fly, floor)
+    path = np.concatenate([p1, p2])
+    if len(path) < N_fly:
+        path = np.concatenate([path, np.full(N_fly - len(path), float(floor))])
+    return path[:N_fly]
+
+def V(z, h):
+    return -G * M / np.sqrt(D**2 + (z - h)**2)
+
+lower1 = arm_positions(0, 0, upper=False)
+upper1 = arm_positions(0, 0, upper=True)
+lower2 = arm_positions(delta_r, delta_r, upper=False)
+upper2 = arm_positions(delta_r, delta_r, upper=True)
+
+t_starts = np.arange(N_cycles) * T_cyc
+t_meas   = t_starts + T_fly
+
+# ── progress bar with ETA ──────────────────────────────────────────────────────
+def show_progress(frac, t_start, label):
+    el  = time.time() - t_start
+    eta = el * (1 - frac) / frac if frac > 0 else float('nan')
+    bar = '#' * int(30 * frac) + '-' * (30 - int(30 * frac))
+    print(chr(13) + f"[{bar}] {100*frac:5.1f}%  elapsed {el/60:6.1f} min  ETA {eta/60:6.1f} min  {label}   ",
+          end='', flush=True)
+    if frac >= 1:
+        print()
+
+def compute_phases(chunk=10_000):
+    phases = np.empty(N_cycles)
+    t0 = time.time()
+    for start in range(0, N_cycles, chunk):
+        end   = min(start + chunk, N_cycles)
+        t_abs = t_starts[start:end][:, None] + t_local[None, :]
+        h_osc = h0 + AMP * np.cos(2 * np.pi * f0 * t_abs)
+        dphi  = ((V(upper1, h_osc) - V(lower1, h_osc))
+               - (V(upper2, h_osc) - V(lower2, h_osc)))
+        phases[start:end] = (m_atom / hbar) * np.trapezoid(dphi, t_local, axis=1)
+        show_progress(end / N_cycles, t0, 'phases')
+    return phases
+
+def periodogram(ph):
+    f_k  = np.fft.rfftfreq(N_cycles, d=T_cyc)
+    S_k  = (T_cyc / N_cycles) * np.abs(np.fft.rfft(ph - ph.mean()))**2
+    mask = f_k > 0
+    return f_k[mask], S_k[mask]
+
+# ── peaks above the noise goal ─────────────────────────────────────────────────
+def fold_frequency(f, fN):
+    fs = 2 * fN
+    r = f % fs
+    return fs - r if r > fN else r
+
+def peaks_above(f, asd, threshold, merge=1e-5):
+    """Local maxima above threshold, maxima closer than `merge` Hz collapsed to
+    the tallest. Returns indices ordered by frequency."""
+    padded = np.concatenate([[0.0], asd, [0.0]])     # so a peak at either end counts
+    i = np.flatnonzero((padded[1:-1] > padded[:-2]) & (padded[1:-1] >= padded[2:]) &
+                       (asd > threshold))
+    i = i[np.argsort(asd[i])[::-1]]                  # tallest first
+    kept = []
+    for j in i:
+        if all(abs(f[j] - f[k]) > merge for k in kept):
+            kept.append(j)
+    return sorted(kept)
+
+def harmonic_of(f_peak, df, n_max=30):
+    """Lowest harmonic n whose folded frequency n*f0 lands on f_peak, else None."""
+    for k in range(1, n_max + 1):
+        if abs(fold_frequency(k * f0, f_N) - f_peak) < 2 * df:
+            return k
+    return None
+
+
+if __name__ == "__main__":
+    print(f"AICE: {N_cycles:,} cycles of {T_cyc:g} s ({N_cycles*T_cyc/86400:.2f} days), "
+          f"f_N = {f_N:g} Hz")
+    print(f"Source: {M:g} kg, f0 = {f0:g} Hz, amplitude {AMP:g} m, D = {D:g} m, h0 = {h0:g} m")
+
+    phases = compute_phases()
+    rng    = np.random.default_rng(SEED)
+    noisy  = phases + rng.normal(0.0, NOISE_ASD / np.sqrt(T_cyc), size=N_cycles)
+
+    f_k, S       = periodogram(phases)
+    _,   S_noisy = periodogram(noisy)
+    asd          = np.sqrt(S) * 1e6
+    asd_noisy    = np.sqrt(S_noisy) * 1e6
+
+    phase_ac = (phases - phases.mean()) * 1e6
+    print(f"\nPhase difference: mean {phases.mean()*1e6:.6g} urad, "
+          f"AC amplitude (max |dPhi - mean|) {np.abs(phase_ac).max():.6g} urad")
+
+    # ── table of peaks ─────────────────────────────────────────────────────────
+    df    = f_k[1] - f_k[0]
+    peaks = peaks_above(f_k, asd, NOISE_URAD)
+    print(f"\nPeaks above the stretch noise goal ({NOISE_URAD:g} urad/rtHz): {len(peaks)}")
+    print(f"  {'harmonic':>8}  {'n*f0 [Hz]':>10}  {'peak at [Hz]':>13}  "
+          f"{'height [urad/rtHz]':>19}  {'height / goal':>13}  status")
+    for j in peaks:
+        k = harmonic_of(f_k[j], df)
+        name   = f"{k}f0" if k else '?'
+        f_true = f"{k*f0:.4f}" if k else '-'
+        status = '' if not k else ('genuine (< f_N)' if k * f0 <= f_N else 'folded/aliased')
+        print(f"  {name:>8}  {f_true:>10}  {f_k[j]:>13.6f}  {asd[j]:>19.4g}  "
+              f"{asd[j]/NOISE_URAD:>13.4g}  {status}")
+
+    # ── figure (paper style of cadence_grid_new / alternating_cadence_aice) ────
+    RED = '#c1272d'
+    fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(3.4, 5.4), dpi=200)   # one column wide
+
+    show = t_meas <= PHASE_WINDOW
+    ax1.plot(t_meas[show], phase_ac[show], 'o', color=RED, ms=2.5)
+    ax1.set_xlim(0, PHASE_WINDOW)
+    ax1.set_xlabel('$t$ [s]', fontsize=9)
+    ax1.set_ylabel(r'$\Delta\Phi - \langle\Delta\Phi\rangle$ [$\mu$rad]', fontsize=9)
+
+    ax2.plot(f_k, asd_noisy, color='#a3d9a3', lw=0.35, label='signal + noise')
+    ax2.plot(f_k, asd, color=RED, lw=0.8, label='oscillator')
+    ax2.axhline(NOISE_URAD, color='k', ls='--', lw=0.8, label=r'noise goal ($10^{-5}$)')
+    ax2.scatter(f_k[peaks], asd[peaks], color=RED, s=7, zorder=5)
+    for j in peaks:
+        k = harmonic_of(f_k[j], df)
+        if k:
+            ax2.annotate(r'$f_0$' if k == 1 else rf'${k}f_0$', (f_k[j], asd[j]),
+                         textcoords='offset points', xytext=(0, 4), ha='center',
+                         fontsize=7, color=RED)
+    ax2.set_yscale('log')
+    ax2.set_xlim(0, f_N)
+    ax2.set_ylim(1e-2 * NOISE_URAD, 5 * max(asd.max(), asd_noisy.max()))
+    ax2.set_xlabel('$f$ [Hz]', fontsize=9)
+    ax2.set_ylabel(r'$\sqrt{S_k}$ [$\mu$rad/$\sqrt{\mathrm{Hz}}$]', fontsize=9)
+    ax2.legend(fontsize=7, loc='upper left', frameon=False)
+    for ax in (ax1, ax2):
+        ax.tick_params(labelsize=8, right=True)
+    fig.tight_layout(pad=0.4)
+
+    out = os.path.join(os.path.expanduser('~'), 'Desktop', 'task_code aice oscillator.png')
+    fig.savefig(out, dpi=300)
+    print(f"\nFigure saved to {out}")
+    plt.show()
