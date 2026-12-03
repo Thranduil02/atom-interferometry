@@ -501,8 +501,9 @@ if MAIN:
         uldm        = '#1f4e9c',   # blue  -- f_phi (ULDM signal), always
         fundamental = '#c1272d',   # red   -- scaffold vibration modes, always
     )
-    NOISE = dict(label='stretch (1e-5)', color='#1b5e20', lw=0.5)
+    NOISE = dict(label='stretch (1e-5)', color='#a3d9a3', lw=0.5)
     AXIS_LABEL_FONTSIZE = 20
+    TICK_FONTSIZE       = 16
     GGN_LW  = 2.2
     ULDM_LW = 2.2
 
@@ -529,6 +530,7 @@ if MAIN:
         fig, axs = plt.subplots(len(cs), 1, figsize=(10, 5 * len(cs)), sharex=True, layout='constrained')
         for ax, c in zip(axs, cs):
             plot_panel(ax, c, y_min, y_max, log)
+            ax.tick_params(labelsize=TICK_FONTSIZE)
         fig.supylabel(r'$\sqrt{S}$ [µrad / $\sqrt{\rm Hz}$]', fontsize=AXIS_LABEL_FONTSIZE)   # one label for all panels
         axs[-1].set_xlabel('$f$ [Hz]', fontsize=AXIS_LABEL_FONTSIZE)
         fig.legend(handles=[      # one row above the panels, clear of the f_phi label and peaks

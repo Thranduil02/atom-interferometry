@@ -301,7 +301,7 @@ urad_uldm_only     = np.sqrt(S_k_uldm_only) * 1e6   # ULDM tone on its own, no s
 
 # ── Noise floor (house style from fig2_circle_summary.py, stretch level only) ──
 NOISE_LEVELS = [
-    dict(key='stretch', asd=1e-5, label='stretch (1e-5)', color='#1b5e20', lw=0.5, zorder=3),
+    dict(key='stretch', asd=1e-5, label='stretch (1e-5)', color='#a3d9a3', lw=0.5, zorder=3),
 ]
 urad_noise = {}
 for lvl in NOISE_LEVELS:
