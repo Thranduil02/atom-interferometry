@@ -501,23 +501,28 @@ if MAIN:
         uldm        = '#1f4e9c',   # blue  -- f_phi (ULDM signal), always
         fundamental = '#c1272d',   # red   -- scaffold vibration modes, always
     )
-    NOISE = dict(label='stretch (1e-5)', color='#a3d9a3', lw=0.5)
+    NOISE = dict(label=r'noise, $10^{-5}$ rad/$\sqrt{\mathrm{Hz}}$', color='#a3d9a3', lw=0.5)
     AXIS_LABEL_FONTSIZE = 20
     TICK_FONTSIZE       = 16
     GGN_LW  = 2.2
     ULDM_LW = 2.2
 
     def plot_panel(ax, c, y_min, y_max, log):
-        ax.plot(c['f_k'], c['urad_noise'], color=NOISE['color'], lw=NOISE['lw'], zorder=3)   # noise first
-        ax.plot(c['f_k'], c['urad_raw'], color=COLORS['fundamental'], lw=GGN_LW, zorder=4)
-        ax.plot(c['f_k'], c['urad_uldm'], color=COLORS['uldm'], lw=ULDM_LW, zorder=4)
+        # curves rasterized (at the savefig dpi) so the PDF stays small with ~1e7 points
+        # per curve; text, axes and ticks stay vector
+        ax.plot(c['f_k'], c['urad_noise'], color=NOISE['color'], lw=NOISE['lw'], zorder=3,
+                rasterized=True)   # noise first
+        ax.plot(c['f_k'], c['urad_raw'], color=COLORS['fundamental'], lw=GGN_LW, zorder=4,
+                rasterized=True)
+        ax.plot(c['f_k'], c['urad_uldm'], color=COLORS['uldm'], lw=ULDM_LW, zorder=4,
+                rasterized=True)
         if log:
             ax.set_yscale('log')
         ax.set_xlim(0, F_HI)
         ax.set_ylim(y_min, y_max)
         y_mid = y_max * 0.5 if log else 0.5 * (y_min + y_max)
         ax.axvline(f_phi, color='k', ls=':', lw=0.5, alpha=0.6)
-        ax.text(f_phi, y_mid, r'  $f_\phi$', fontsize=8, ha='left', va='center')
+        ax.text(f_phi, y_mid, r'  $f_\phi$', fontsize=TICK_FONTSIZE, ha='left', va='center')
         ax.text(0.98, 0.95, c['label'], transform=ax.transAxes, fontsize=14, ha='right', va='top')
 
     def stacked_figure(cs, out_name, log):
@@ -530,8 +535,8 @@ if MAIN:
         fig, axs = plt.subplots(len(cs), 1, figsize=(10, 5 * len(cs)), sharex=True, layout='constrained')
         for ax, c in zip(axs, cs):
             plot_panel(ax, c, y_min, y_max, log)
-            ax.tick_params(labelsize=TICK_FONTSIZE)
-        fig.supylabel(r'$\sqrt{S}$ [µrad / $\sqrt{\rm Hz}$]', fontsize=AXIS_LABEL_FONTSIZE)   # one label for all panels
+            ax.tick_params(labelsize=TICK_FONTSIZE, right=True)
+        fig.supylabel(r'$\sqrt{S_k}$ [$\mu$rad/$\sqrt{\mathrm{Hz}}$]', fontsize=AXIS_LABEL_FONTSIZE)   # one label for all panels
         axs[-1].set_xlabel('$f$ [Hz]', fontsize=AXIS_LABEL_FONTSIZE)
         fig.legend(handles=[      # one row above the panels, clear of the f_phi label and peaks
             plt.Line2D([], [], color=NOISE['color'], lw=2.5, label=NOISE['label']),
@@ -539,12 +544,12 @@ if MAIN:
             plt.Line2D([], [], color=COLORS['uldm'], lw=ULDM_LW, label='ULDM tone'),
         ], fontsize=12, loc='outside upper center', ncol=3, frameon=False)
         out = os.path.join(os.path.expanduser('~'), 'Desktop', out_name)
-        fig.savefig(out, dpi=200)
-        print(f"saved {out}")
+        for ext in ('.png', '.pdf'):                 # PNG at 1000 dpi, plus vector PDF
+            fig.savefig(out + ext, dpi=1000)
+            print(f"saved {out + ext}")
         return fig
 
-    for log in (False, True):
-        stacked_figure(cadences, f"scaffold_multimode_jitter_{'log' if log else 'lin'}.png", log)
+    stacked_figure(cadences, "scaffold_multimode_jitter_log", log=True)
 
     plt.show()
     print("\nDone.")
