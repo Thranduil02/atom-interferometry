@@ -507,15 +507,33 @@ if MAIN:
     GGN_LW  = 2.2
     ULDM_LW = 2.2
 
+    plt.rcParams['agg.path.chunksize'] = 10000   # backstop for very long paths in Agg
+    N_ENVELOPE = 20000   # slices across the x range: ~2 per pixel at 10 in x 1000 dpi
+
+    def draw_curve(ax, f, y, color, lw, zorder):
+        """Plot y(f). A curve with ~1e7 points is far denser than the pixels, and as a
+        line it overflows Agg (or takes ages: every zig-zag stroke spans the panel).
+        So it is drawn as the band between its min and max in each of N_ENVELOPE
+        slices, outlined at the same line width: the same picture -- every peak and
+        dip kept -- with each pixel painted about once. Rasterized at the savefig dpi
+        so the PDF stays small; text, axes and ticks stay vector."""
+        if len(f) <= 2 * N_ENVELOPE:
+            ax.plot(f, y, color=color, lw=lw, zorder=zorder, rasterized=True)
+            return
+        m   = len(f) // N_ENVELOPE
+        n   = N_ENVELOPE * m
+        blk = y[:n].reshape(N_ENVELOPE, m)
+        fx  = f[:n].reshape(N_ENVELOPE, m).mean(axis=1)
+        lo, hi = blk.min(axis=1), blk.max(axis=1)
+        pos = y[y > 0]
+        lo  = np.maximum(lo, pos.min() if pos.size else 1e-30)   # log axis: no zeros
+        ax.fill_between(fx, lo, hi, facecolor=color, edgecolor=color, lw=lw,
+                        zorder=zorder, rasterized=True)
+
     def plot_panel(ax, c, y_min, y_max, log):
-        # curves rasterized (at the savefig dpi) so the PDF stays small with ~1e7 points
-        # per curve; text, axes and ticks stay vector
-        ax.plot(c['f_k'], c['urad_noise'], color=NOISE['color'], lw=NOISE['lw'], zorder=3,
-                rasterized=True)   # noise first
-        ax.plot(c['f_k'], c['urad_raw'], color=COLORS['fundamental'], lw=GGN_LW, zorder=4,
-                rasterized=True)
-        ax.plot(c['f_k'], c['urad_uldm'], color=COLORS['uldm'], lw=ULDM_LW, zorder=4,
-                rasterized=True)
+        draw_curve(ax, c['f_k'], c['urad_noise'], NOISE['color'], NOISE['lw'], 3)   # noise first
+        draw_curve(ax, c['f_k'], c['urad_raw'], COLORS['fundamental'], GGN_LW, 4)
+        draw_curve(ax, c['f_k'], c['urad_uldm'], COLORS['uldm'], ULDM_LW, 4)
         if log:
             ax.set_yscale('log')
         ax.set_xlim(0, F_HI)
