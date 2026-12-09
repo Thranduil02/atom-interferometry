@@ -481,6 +481,7 @@ if MAIN:
     for i_c, c in enumerate(cadences):
         uldm  = uldm_phase_vec(c['t_meas'], f_phi, m_phi)
         noisy = add_noise(c['phase_raw'] + uldm, NOISE_ASD, c['T_mean'], rng)
+        c['uldm'], c['noisy'] = uldm, noisy        # kept for the uniform-sampling figure
         for key, y_ in (('urad_raw', c['phase_raw']), ('urad_uldm', uldm), ('urad_noise', noisy)):
             spec_tasks.append(((i_c, key), c['t_meas'], y_, c['f_k']))
     def store_spec(r):
@@ -568,6 +569,68 @@ if MAIN:
         return fig
 
     stacked_figure(cadences, "scaffold_multimode_jitter_log", log=True)
+
+    # ── Standalone uniform-sampling figure (as in scaffold_multimode) ──────────
+    # The delta = 0 cadence is uniform at T_nom = 2 s, so its periodogram is the
+    # plain FFT (as scaffold_multimode), up to f_N = 1/(2 T_nom) = 0.25 Hz.
+    # Top: first 100 s of the GGN phase difference (red dots).
+    # Bottom: periodograms of the noisy stream, the GGN and the ULDM tone.
+    PHASE_WINDOW = 100.0   # [s]
+
+    def fft_asd(ph, dt):
+        """sqrt of the one-sided periodogram S_k = (dt/N)|FFT|^2 (scaffold_multimode), urad/rtHz."""
+        f = np.fft.rfftfreq(len(ph), d=dt)
+        S = (dt / len(ph)) * np.abs(np.fft.rfft(ph - ph.mean()))**2
+        return f[1:], np.sqrt(S[1:]) * 1e6       # drop f = 0
+
+    def uniform_figure(c, out_name):
+        dt = T_nom
+        f_u, a_ggn  = fft_asd(c['phase_raw'], dt)
+        _,   a_uldm = fft_asd(c['uldm'], dt)
+        _,   a_nois = fft_asd(c['noisy'], dt)
+        f_Nyq = 1 / (2 * dt)
+
+        fig, (ax_t, ax_f) = plt.subplots(2, 1, figsize=(10, 15), layout='constrained')
+
+        t_rel = c['t_meas'] - c['t_meas'][0]
+        show  = t_rel <= PHASE_WINDOW
+        ax_t.plot(t_rel[show], (c['phase_raw'][show] - c['phase_raw'].mean()) * 1e6, 'o',
+                  color=COLORS['fundamental'])
+        ax_t.set_xlim(0, PHASE_WINDOW)
+        ax_t.set_xlabel('$t$ [s]', fontsize=AXIS_LABEL_FONTSIZE)
+        ax_t.set_ylabel(r'$\Delta\Phi$ [$\mu$rad]', fontsize=AXIS_LABEL_FONTSIZE)
+
+        draw_curve(ax_f, f_u, a_nois, NOISE['color'], NOISE['lw'], 3)   # noise first
+        draw_curve(ax_f, f_u, a_ggn, COLORS['fundamental'], GGN_LW, 4)
+        draw_curve(ax_f, f_u, a_uldm, COLORS['uldm'], ULDM_LW, 4)
+        ax_f.set_yscale('log')
+        y_min = 0.3 * np.percentile(a_nois[a_nois > 0], 1)
+        y_max = 3 * max(a_ggn.max(), a_uldm.max(), a_nois.max())
+        ax_f.set_xlim(0, f_Nyq)
+        ax_f.set_ylim(y_min, y_max)
+        ax_f.axvline(f_phi, color='k', ls=':', lw=0.5, alpha=0.6)
+        ax_f.text(f_phi, y_max * 0.5, r'  $f_\phi$', fontsize=TICK_FONTSIZE, ha='left', va='center')
+        ax_f.set_xlabel('$f$ [Hz]', fontsize=AXIS_LABEL_FONTSIZE)
+        ax_f.set_ylabel(r'$\sqrt{S_k}$ [$\mu$rad/$\sqrt{\mathrm{Hz}}$]', fontsize=AXIS_LABEL_FONTSIZE)
+        ax_f.legend(handles=[
+            plt.Line2D([], [], color=NOISE['color'], lw=2.5, label=NOISE['label']),
+            plt.Line2D([], [], color=COLORS['fundamental'], lw=GGN_LW, label='scaffold (GGN)'),
+            plt.Line2D([], [], color=COLORS['uldm'], lw=ULDM_LW, label='ULDM tone'),
+        ], fontsize=12, loc='upper right', frameon=False)
+
+        for ax in (ax_t, ax_f):
+            ax.tick_params(labelsize=TICK_FONTSIZE, right=True)
+        out = os.path.join(os.path.expanduser('~'), 'Desktop', out_name)
+        for ext in ('.png', '.pdf'):
+            fig.savefig(out + ext, dpi=1000)
+            print(f"saved {out + ext}")
+        return fig
+
+    uniform = [c for c, d in zip(cadences, JITTER_DELTAS) if d == 0]
+    if uniform:
+        uniform_figure(uniform[0], "scaffold_multimode_uniform")
+    else:
+        print("no delta = 0 cadence in JITTER_DELTAS: uniform figure skipped")
 
     plt.show()
     print("\nDone.")
